@@ -3,3 +3,17 @@ __pycache__/
 *.mp4
 *.wav
 .DS_Store
+
+# Local publisher credentials, generated drafts, media and state
+node_modules/
+.env
+.env.*
+client_secret*.json
+client-secret*.json
+credentials*.json
+youtube.json
+api-token
+.afterglow/
+drafts/
+media/
+*.zip
