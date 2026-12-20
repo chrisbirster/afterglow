@@ -2,6 +2,8 @@
 
 A collection of original video projects. Each folder owns its art, timing, soundtrack and render command. Finished movies stay outside Git.
 
+Already uploaded in YouTube Studio? [Connect the listening report](INSIGHTS.md) to compare retention, schedule daily collection on macOS and assemble a private one-hour mix.
+
 | Project | Format | Sound |
 | --- | --- | --- |
 | [Last Train to Lantern Vale](projects/last_train) | 80 seconds, 1080p widescreen, pixel art | Original 72 BPM instrumental |
@@ -32,3 +34,16 @@ Edit frame(t) in render.py for the animation and music.py for the 24-bar score. 
 ## Add a video
 
 Create projects/<name>/render.py with --seconds and --output options, add an entry above and include a short test. Keep project-specific assets and credits together. Both current projects generate everything locally without media downloads or accounts.
+
+## Publish to your YouTube channel
+
+[Set up the TypeScript publisher](PUBLISHING.md) to connect your own Google account, import the 20-video kit, and review private uploads before making them public, unlisted or scheduled. The server runs on your computer. It needs Node.js 24.12+ and no third-party publishing service.
+
+```sh
+npm ci
+npm run check
+npm test
+node src/main.ts help
+```
+
+The tests use simulated YouTube requests. The Python renderers still work independently.
