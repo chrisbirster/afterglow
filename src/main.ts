@@ -1,9 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { connect, disconnect, loadAccount } from "./auth.ts";
+import { connect, disconnect, insightsAccount, loadAccount } from "./auth.ts";
+import { catalog } from "./catalog.ts";
+import { daily } from "./daily.ts";
+import { preflightHour, renderHour } from "./hour.ts";
+import { clearReports, latest, sync } from "./sync.ts";
 import { cover, draft, withMovie } from "./draft.ts";
 import { importKit } from "./kit.ts";
 import { Publisher } from "./publisher.ts";
@@ -17,6 +21,11 @@ const usage = `Afterglow   •   node src/main.ts <command>
   import [output-dir]                        Build drafts from an extracted upload kit
   validate <draft.json>                      Check metadata and media locally
   connect <desktop-client.json>              Connect your YouTube channel
+  insights-setup <client.json> [--daily]     Connect publishing + analytics and sync
+  insights [--quiet]                         Refresh the local channel report
+  daily install|status|remove                Manage the macOS 08:00 sync
+  hour <new.mp4> [session.mp4 ...]           Use the leaders, or explicit local files
+  live-check <hour.mp4>                      Test local encoding without broadcasting
   disconnect                                 Revoke access and remove local credentials
   serve                                      Start the API at http://127.0.0.1:4782
 
@@ -84,6 +93,8 @@ async function request(path: string, data?: unknown) {
 async function run(args: string[]) {
   const [action, arg, videoId, value] = args;
   if (!action || action === "--help" || action === "help") return console.log(usage);
+  if (action === "live-check" && arg && args.length === 2) return preflightHour(arg);
+  if (action === "hour" && arg && args.length > 2) return renderHour(args.slice(2), arg);
   if (action === "import" && args.length <= 2) return importKit(media(), resolve(arg ?? "drafts"));
   if (action === "validate" && arg && args.length === 2) {
     const root = media();
@@ -93,18 +104,53 @@ async function run(args: string[]) {
     return { ...input, size };
   }
   privateDir();
+  if (action === "insights-setup" && arg && (args.length === 2 || (args.length === 3 && videoId === "--daily"))) {
+    await connect(dir, arg, { insights: true, expectedChannelId: process.env.AFTERGLOW_CHANNEL_ID });
+    clearReports(dir);
+    console.log("Connected. Restart the publisher if it was already running.");
+    const data = await sync(dir);
+    if (videoId === "--daily") {
+      if (!data.rows.length) throw new Error("Daily sync skipped. Confirm the selected channel.");
+      return daily("install");
+    }
+    return;
+  }
+  if (action === "insights" && (args.length === 1 || (args.length === 2 && arg === "--quiet")))
+    return sync(dir, arg === "--quiet").then(() => undefined);
+  if (action === "daily" && args.length === 2 && (arg === "install" || arg === "remove" || arg === "status")) {
+    if (arg === "install") insightsAccount(dir);
+    return daily(arg);
+  }
+  if (action === "hour" && arg && args.length === 2) {
+    const { picks } = await sync(dir);
+    if (!picks.length) throw new Error("Wait for two eligible long sessions with a clear leader.");
+    const root = media();
+    const files = readdirSync(root, { recursive: true, withFileTypes: true });
+    const inputs = picks.map((code) => {
+      const name = catalog.find(c => c.code === code)!.file;
+      const matches = files.filter(f => f.isFile() && f.name === name);
+      if (matches.length !== 1) throw new Error("Expected exactly one copy under the media folder of " + name);
+      return join(matches[0]!.parentPath, name);
+    });
+    return renderHour(inputs, arg);
+  }
   if (action === "connect" && arg && args.length === 2) {
-    await connect(dir, arg);
+    await connect(dir, arg, { expectedChannelId: process.env.AFTERGLOW_CHANNEL_ID });
+    clearReports(dir);
     return "Connected. Restart the API before uploading.";
   }
   if (action === "disconnect" && args.length === 1) {
-    await disconnect(dir);
+    try {
+      await disconnect(dir);
+    } finally {
+      clearReports(dir);
+    }
     return "Disconnected.";
   }
   if (action === "serve" && args.length === 1) {
     const account = loadAccount(dir);
     const publisher = new Publisher({ dir, media: media(), account });
-    const server = api(publisher, key(true));
+    const server = api(publisher, key(true), () => latest(dir, account.channelId));
     server.listen(port, host);
     await once(server, "listening");
     console.log(

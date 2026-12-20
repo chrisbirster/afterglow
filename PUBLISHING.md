@@ -2,6 +2,8 @@
 
 Use this local API from a Mac or Linux machine with Node.js 24.12 or newer. It connects one channel at a time to the official YouTube Data API v3. The CLI and HTTP API share the same upload queue. There are no runtime npm dependencies.
 
+For uploads already on the channel, [set up the listening report](INSIGHTS.md). It reads Studio uploads directly and adds a local, authenticated `GET /v1/insights` snapshot. You can skip the upload steps below.
+
 **Uploading and releasing are separate actions.** A new upload always requests private visibility. You choose whether to release it and when. No folder is watched. No local timer has to stay running once YouTube confirms a schedule.
 
 ## 1. Create the channel and authorize the app

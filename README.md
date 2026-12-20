@@ -2,6 +2,8 @@
 
 A collection of original video projects. Each folder owns its art, timing, soundtrack and render command. Finished movies stay outside Git.
 
+Already uploaded in YouTube Studio? [Connect the listening report](INSIGHTS.md) to compare retention, schedule daily collection on macOS and assemble a private one-hour mix.
+
 | Project | Format | Sound |
 | --- | --- | --- |
 | [Last Train to Lantern Vale](projects/last_train) | 80 seconds, 1080p widescreen, pixel art | Original 72 BPM instrumental |

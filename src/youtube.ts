@@ -8,7 +8,25 @@ export interface VideoState {
   selfDeclaredMadeForKids?: boolean;
 }
 
-type Account = { channelId: string; accessToken: (forceRefresh?: boolean) => Promise<string> };
+export type Account = { channelId: string; accessToken: (forceRefresh?: boolean) => Promise<string> };
+export interface Upload {
+  id: string;
+  title: string;
+  file?: string;
+  publishedAt: string;
+  privacy: string;
+  seconds: number;
+  live: boolean;
+}
+
+function duration(value: unknown) {
+  const parts = typeof value === "string" &&
+    /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(value);
+  if (!parts || !parts.slice(1).some(Boolean)) throw new Error("Invalid upload duration.");
+  const seconds = [86400, 3600, 60, 1].reduce((sum, scale, i) => sum + scale * Number(parts[i+1] ?? 0), 0);
+  if (!Number.isFinite(seconds)) throw new Error("Invalid upload duration.");
+  return seconds;
+}
 type Target = { privacyStatus: "public" | "unlisted" | "private"; publishAt?: string };
 
 const api = "https://youtube.googleapis.com/youtube/v3";
@@ -120,8 +138,8 @@ export class YouTube {
     throw new Error("YouTube authentication failed.");
   }
 
-  async verifyChannel(): Promise<void> {
-    const response = await this.#request(`${api}/channels?part=id&mine=true&maxResults=2`);
+  async #channel(part: string) {
+    const response = await this.#request(`${api}/channels?part=${part}&mine=true&maxResults=2`);
     const channels = items(response);
     if (
       !object(response) ||
@@ -132,6 +150,65 @@ export class YouTube {
       channels[0].id !== this.#account.channelId
     ) {
       throw new Error("The connected YouTube channel does not match the configured channel.");
+    }
+    return channels[0];
+  }
+
+  async verifyChannel(): Promise<void> {
+    await this.#channel("id");
+  }
+
+  /** Studio and API uploads share this playlist. Never infer inventory from the local job queue. */
+  async inventory(): Promise<Upload[]> {
+    const { contentDetails } = await this.#channel("contentDetails");
+    const related = object(contentDetails) && contentDetails.relatedPlaylists;
+    const playlistId = object(related) && related.uploads;
+    if (typeof playlistId !== "string" || !/^[\w-]+$/.test(playlistId))
+      throw new Error("YouTube did not identify an uploads playlist.");
+    const result: Upload[] = [];
+    const pages = new Set<string>();
+    const seen = new Set<string>();
+    const query = new URLSearchParams({ part: "contentDetails", playlistId, maxResults: "50" });
+    for (;;) {
+      const page = await this.#request(`${api}/playlistItems?${query}`);
+      if (!object(page)) throw new Error("Invalid playlist response.");
+      const batch = new Set<string>();
+      for (const item of items(page)) {
+        const detail = object(item) && item.contentDetails;
+        const id = object(detail) && detail.videoId;
+        if (typeof id !== "string" || !/^[\w-]{11}$/.test(id)) throw new Error("Invalid playlist video.");
+        if (!seen.has(id)) batch.add(id);
+        seen.add(id);
+      }
+      if (batch.size) {
+        const fields = "items(id,snippet(channelId,title,publishedAt,liveBroadcastContent),contentDetails(duration),status(privacyStatus),fileDetails(fileName),liveStreamingDetails(actualStartTime))";
+        const detail = new URLSearchParams({
+          part: "snippet,status,contentDetails,fileDetails,liveStreamingDetails",
+          fields, id: [...batch].join(","),
+        });
+        for (const row of items(await this.#request(`${api}/videos?${detail}`))) {
+          if (!object(row) || typeof row.id !== "string" || !batch.delete(row.id) ||
+              !object(row.snippet) || row.snippet.channelId !== this.#account.channelId)
+            throw new Error("Unexpected video or owner in the uploads playlist.");
+          const { title, publishedAt, liveBroadcastContent } = row.snippet;
+          if (typeof title !== "string" || !validTimestamp(publishedAt) || !object(row.status) ||
+              typeof row.status.privacyStatus !== "string" || !object(row.contentDetails))
+            throw new Error("Incomplete upload metadata.");
+          const file = object(row.fileDetails) && row.fileDetails.fileName;
+          result.push({
+            id: row.id, title: title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " "),
+            publishedAt, privacy: row.status.privacyStatus, seconds: duration(row.contentDetails.duration),
+            file: typeof file === "string" ? file : undefined,
+            live: !!row.liveStreamingDetails || liveBroadcastContent === "upcoming" || liveBroadcastContent === "live",
+          });
+        }
+        // An omitted item may have been removed or made inaccessible during pagination.
+      }
+      if (!page.nextPageToken) return result;
+      if (typeof page.nextPageToken !== "string" || pages.has(page.nextPageToken))
+        throw new Error("Invalid upload pagination.");
+      pages.add(page.nextPageToken);
+      query.set("pageToken", page.nextPageToken);
     }
   }
 

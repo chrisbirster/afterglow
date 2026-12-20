@@ -20,7 +20,7 @@ async function body(req: IncomingMessage) {
   }
 }
 
-export function api(service: Publisher, key: string) {
+export function api(service: Publisher, key: string, insights?: () => unknown) {
   if (key.length < 32) throw new Error("Invalid local API token.");
   const token = Buffer.from("Bearer " + key);
   const server = createServer(async (req, res) => {
@@ -43,6 +43,11 @@ export function api(service: Publisher, key: string) {
         throw new Problem(401, "A local bearer token is required.");
       const path = req.url ?? "";
       if (req.method === "GET" && path === "/v1/channel") return send(200, await service.channel());
+      if (insights && req.method === "GET" && path === "/v1/insights") {
+        const data = insights();
+        if (!data) throw new Problem(404, "No report for this channel. Run npm run insights.");
+        return send(200, data);
+      }
       if (path === "/v1/uploads") {
         if (req.method === "GET") return send(200, service.list());
         if (req.method === "POST") return send(202, await service.create(await body(req)));

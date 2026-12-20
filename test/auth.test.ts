@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { connect, disconnect, loadAccount } from "../src/auth.ts";
+import { connect, disconnect, insightsAccount, loadAccount } from "../src/auth.ts";
 
 const redirect = "http://127.0.0.1:54567/oauth2callback";
 const scope = "https://www.googleapis.com/auth/youtube.force-ssl";
@@ -125,6 +125,30 @@ test("a mismatched channel confirmation leaves prior credentials intact and each
   for (const key of ["state", "code_challenge"]) {
     assert.notEqual(urls[0]!.searchParams.get(key), urls[1]!.searchParams.get(key));
   }
+});
+
+test("analytics requires both read scopes, preserves old grants on failure and binds the intended channel", async (t) => {
+  const { run, dir, config, urls } = setup(t);
+  await run();
+  assert.throws(() => insightsAccount(dir), /insights:setup/);
+  const previous = readFileSync(config);
+  const scopes = [scope, "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly"];
+  const grant = (value?: string): typeof fetch => async (url) => Response.json(
+    String(url).endsWith("/token") ? { ...tokens, scope: value } : { items: [channel] },
+  );
+  for (const missing of [undefined, scope, scopes.slice(0, 2).join(" "), scopes.slice(1).join(" ")]) {
+    await assert.rejects(run({ insights: true, fetch: grant(missing) }), /not granted/);
+    assert.deepEqual(readFileSync(config), previous);
+  }
+  const options = { insights: true, fetch: grant(scopes.join(" ")) };
+  await assert.rejects(run({ ...options, expectedChannelId: "UCother" }), /does not match/);
+  assert.deepEqual(readFileSync(config), previous);
+  await run({ ...options, expectedChannelId: id });
+  assert.deepEqual(urls.at(-1)!.searchParams.get("scope")?.split(" "), scopes);
+  assert.equal(insightsAccount(dir).channelId, id);
+  await assert.rejects(loadAccount(dir, grant(scope)).accessToken(), /not granted/);
+  assert.equal(await loadAccount(dir, grant()).accessToken(), tokens.access_token);
 });
 
 test("wrong state, duplicate code, altered redirect and denied consent never reach the token endpoint", async (t) => {

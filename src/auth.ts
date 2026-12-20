@@ -6,15 +6,21 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const scope = "https://www.googleapis.com/auth/youtube.force-ssl";
+const insightsScopes = [
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
+];
 const tokenUrl = "https://oauth2.googleapis.com/token";
 const channelUrl = "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true&maxResults=2";
 const file = (dir: string) => join(dir, "youtube.json");
 const random = () => randomBytes(32).toString("base64url");
 
 type Client = { client_id: string; client_secret: string };
-type Credentials = Client & { refreshToken: string; channelId: string; title: string };
+type Credentials = Client & { refreshToken: string; channelId: string; title: string; insights?: boolean };
 type Login = (buildUrl: (redirect: string) => URL) => Promise<URL>;
 type ConnectOptions = {
+  insights?: boolean;
+  expectedChannelId?: string;
   fetch?: typeof fetch;
   login?: Login;
   confirm?: (prompt: string) => Promise<string>;
@@ -53,7 +59,7 @@ function credentials(dir: string): Credentials {
   const data = readJson(file(dir), error);
   const { refreshToken, channelId, title } = data;
   if (!valid(refreshToken) || !valid(channelId) || typeof title !== "string") throw new Error(error);
-  return { ...client(data, error), refreshToken, channelId, title };
+  return { ...client(data, error), refreshToken, channelId, title, insights: data.insights === true };
 }
 
 function save(dir: string, data: Credentials): void {
@@ -144,7 +150,7 @@ async function json(response: Response) {
   }
 }
 
-async function exchange(fetcher: typeof fetch, form: Record<string, string>) {
+async function exchange(fetcher: typeof fetch, form: Record<string, string>, insights = false) {
   const response = await request(
     fetcher,
     tokenUrl,
@@ -157,6 +163,12 @@ async function exchange(fetcher: typeof fetch, form: Record<string, string>) {
   const { access_token, refresh_token, expires_in, scope: granted } = await json(response);
   if (granted !== undefined && (typeof granted !== "string" || !granted.split(" ").includes(scope))) {
     throw new Error("YouTube access was not granted. Run connect again.");
+  }
+  // The initial grant must explicitly include both read permissions. Google can omit
+  // the scope field when refreshing an unchanged grant.
+  if (insights && (granted !== undefined || form.grant_type === "authorization_code") &&
+      (typeof granted !== "string" || !insightsScopes.every(s => granted.split(" ").includes(s)))) {
+    throw new Error("Analytics access was not granted. Run npm run insights:setup again and allow both read permissions.");
   }
   if (!valid(access_token)) throw new Error("Google did not return an access token.");
   return {
@@ -175,7 +187,7 @@ export async function connect(dir: string, clientPath: string, options: ConnectO
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: installed.client_id,
-    scope,
+    scope: options.insights ? [scope, ...insightsScopes].join(" ") : scope,
     state,
     response_type: "code",
     access_type: "offline",
@@ -206,7 +218,7 @@ export async function connect(dir: string, clientPath: string, options: ConnectO
     code,
     code_verifier: verifier,
     redirect_uri: redirect,
-  });
+  }, options.insights);
   if (!valid(refreshToken)) throw new Error("Offline access was not granted. Run connect again.");
   const channels = await json(
     await request(
@@ -232,15 +244,23 @@ export async function connect(dir: string, clientPath: string, options: ConnectO
     throw new Error("YouTube did not identify the selected channel.");
   }
   const safeTitle = title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
+  if (options.expectedChannelId && channelId !== options.expectedChannelId)
+    throw new Error("The selected channel does not match the requested channel ID. No credentials were saved.");
   const answer = await (options.confirm ?? ask)(
     `YouTube channel  ${safeTitle}\nChannel ID       ${channelId}\nType that channel ID to connect, or press Enter to cancel. `,
   );
   if (answer.trim() !== channelId) throw new Error("Channel ID not confirmed. No credentials were saved.");
-  save(dir, { ...installed, refreshToken, channelId, title: safeTitle });
+  save(dir, { ...installed, refreshToken, channelId, title: safeTitle, insights: options.insights });
+}
+
+export function insightsAccount(dir: string) {
+  if (!credentials(dir).insights)
+    throw new Error("Connect with npm run insights:setup to enable YouTube Analytics.");
+  return loadAccount(dir);
 }
 
 export function loadAccount(dir: string, fetcher: typeof fetch = fetch) {
-  const { channelId, title, client_id, client_secret, refreshToken } = credentials(dir);
+  const { channelId, title, client_id, client_secret, refreshToken, insights } = credentials(dir);
   let cached: { token: string; until: number } | undefined;
   let pending: Promise<string> | undefined;
   function accessToken(forceRefresh = false): Promise<string> {
@@ -253,7 +273,7 @@ export function loadAccount(dir: string, fetcher: typeof fetch = fetch) {
       client_secret,
       grant_type: "refresh_token",
       refresh_token: refreshToken,
-    })
+    }, insights)
       .then(({ accessToken, expiresIn }) => {
         cached = { token: accessToken, until: start + (expiresIn - 60) * 1000 };
         return accessToken;

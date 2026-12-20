@@ -12,6 +12,10 @@ client_secret*.json
 client-secret*.json
 credentials*.json
 youtube.json
+afterglow-client*.json
+retention.html
+retention.json
+map-UC*.json
 api-token
 .afterglow/
 drafts/

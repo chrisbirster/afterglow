@@ -9,6 +9,11 @@
     "start": "node src/main.ts serve",
     "afterglow": "node src/main.ts",
     "connect": "node src/main.ts connect",
+    "insights:setup": "node src/main.ts insights-setup",
+    "insights": "node src/main.ts insights",
+    "daily": "node src/main.ts daily",
+    "hour": "node src/main.ts hour",
+    "live:check": "node src/main.ts live-check",
     "test": "node --test test/*.test.ts",
     "check": "tsc --noEmit"
   },

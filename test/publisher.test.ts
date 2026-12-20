@@ -106,8 +106,8 @@ async function settled(service: Publisher, id: string) {
   throw new Error("Upload never settled.");
 }
 
-async function start(t: TestContext, publisher: Publisher) {
-  const server = api(publisher, token);
+async function start(t: TestContext, publisher: Publisher, insights?: () => unknown) {
+  const server = api(publisher, token, insights);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => {
@@ -124,6 +124,19 @@ async function start(t: TestContext, publisher: Publisher) {
       body: JSON.stringify(data),
     });
 }
+
+test("latest channel insights require the local bearer and never issue a YouTube write", async (t) => {
+  const { service, calls } = setup(t);
+  let saved: unknown;
+  const call = await start(t, service, () => saved);
+  assert.equal((await call("/insights")).status, 404);
+  saved = { channelId: account.channelId, rows: [] };
+  assert.equal((await call("/insights", undefined, { Authorization: "" })).status, 401);
+  assert.equal((await call("/insights", undefined, { Origin: "https://example.com" })).status, 403);
+  assert.deepEqual(await (await call("/insights")).json(), saved);
+  assert.equal((await call("/insights", {})).status, 404);
+  assert.equal(calls.requests, 0);
+});
 
 test("local HTTP rejects unauthenticated, cross-origin, malformed and invalid drafts before any YouTube request", async (t) => {
   const { service, calls, dir } = setup(t);
